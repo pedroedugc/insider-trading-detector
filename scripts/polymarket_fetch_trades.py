@@ -109,6 +109,13 @@ def fetch_all_trades(
     O endpoint usa paginacao por offset. Continuamos pedindo paginas ate
     receber uma pagina com menos resultados que PAGE_SIZE (= ultima pagina).
 
+    A Data API impoe um teto rigido de offset = 3000 (erro "max historical
+    activity offset exceeded" acima disso), entao no maximo ~3500 trades
+    mais recentes ficam disponiveis por mercado. Como os trades vem em
+    ordem decrescente de timestamp, isso cobre justamente a janela mais
+    proxima da resolucao -- a mais relevante para detectar comportamento
+    de insider. Quando o teto e atingido, paramos e avisamos.
+
     Filtro de size (opcional): filter_type deve ser 'CASH' (valor em USDC)
     ou 'TOKENS' (quantidade de shares), e filter_amount e o piso minimo.
     Os dois precisam ser fornecidos juntos -- a API exige isso.
@@ -127,6 +134,12 @@ def fetch_all_trades(
             params["filterType"] = filter_type
             params["filterAmount"] = filter_amount
         resp = requests.get(url, params=params, timeout=30)
+        if resp.status_code == 400 and "offset" in resp.text.lower():
+            print(
+                f"  offset {offset}: limite da API atingido ({resp.text.strip()}). "
+                f"Mantendo os {len(all_trades)} trades mais recentes ja coletados."
+            )
+            break
         resp.raise_for_status()
         page = resp.json()
 
