@@ -1,7 +1,8 @@
 # Dicionário de Features — Carteiras Polymarket
 
-15 features por carteira, construídas por `scripts/build_wallet_features.py`, usadas
-como entrada do autoencoder de detecção de *insider trading*.
+19 features por carteira, construídas por `scripts/build_wallet_features.py`, usadas
+como entrada do autoencoder de detecção de *insider trading* e do flag
+`insider_likeness` (direção da anomalia).
 
 | # | Feature | Grupo | Escala | O que mede | Assinatura de insider |
 |---|---------|-------|--------|------------|----------------------|
@@ -17,14 +18,25 @@ como entrada do autoencoder de detecção de *insider trading*.
 | 10 | `outcome_conc` | Convicção | (0, 1] — fração do volume | Concentração no outcome dominante | ≈ 1: um outcome só |
 | 11 | `n_trades_log` | Atividade | log10(1 + nº) ≈ [0.3, 3] | Número de trades no mercado | Baixo: poucos trades decisivos |
 | 12 | `mean_trade_usdc_log` | Atividade | log10(1 + USDC) | Tamanho médio do trade | Alto: trades grandes |
-| 13 | `account_age_days` | Cross-market | dias ≥ 0 (bruto; log1p no modelo)** | Idade da conta na entrada deste mercado | ≈ 0: conta nova (não implica sozinho em insider — ver nota) |
-| 14 | `prior_trades_log` | Cross-market | log10(1 + nº)** | Trades da conta **antes** de entrar neste mercado | 0: sem vida pregressa |
-| 15 | `lifetime_share` | Cross-market | [0, 1] — fração do volume da vida | Volume neste mercado / volume total da conta | ≈ 1: a conta existe (quase) só para esta aposta |
+| 13 | `pnl_proxy_log` | Resultado | sign(pnl) · log10(1 + \|pnl\|) ≈ [−4.5, 4.5] | PnL mark-to-market: shares líquidos × último preço do tape + fluxo USDC líquido. Mercados resolvidos → último preço ≈ payout | Alto positivo: acertou grande (a assinatura mais direta) |
+| 14 | `hold_time_log` | Sequenciamento | log10(1 + horas) | Tempo entre o centro (ponderado por USDC) das compras e o das vendas; sem vendas: até o fim do tape | Médio/alto: carregou a posição pelo evento. **≈ 0 = wash trader** (pares fecham em minutos) |
+| 15 | `phase_sep` | Sequenciamento | [0, 1] — fração do volume vendido | Fração das vendas DEPOIS da última compra (sem vendas: 1) | ≈ 1: um ciclo compra→evento→venda. ≈ 0: compras e vendas intercaladas (wash/MM) |
+| 16 | `account_age_days` | Cross-market | dias ≥ 0 (bruto; log1p no modelo)** | Idade da conta na entrada deste mercado | ≈ 0: conta nova (não implica sozinho em insider — ver nota) |
+| 17 | `prior_trades_log` | Cross-market | log10(1 + nº)** | Trades da conta **antes** de entrar neste mercado | 0: sem vida pregressa |
+| 18 | `lifetime_share` | Cross-market | [0, 1] — fração do volume da vida | Volume neste mercado / volume total da conta | ≈ 1: a conta existe (quase) só para esta aposta |
+| 19 | `n_markets_log` | Cross-market | log10(1 + nº)** | Mercados distintos já negociados pela conta (vida toda) | Baixo: conta que existe para pouquíssimos mercados |
+
+**Nota (fase 7 da evolução):** no tape completo, os insiders documentados **não**
+são buy-and-hold — compram antes do evento e vendem depois (`buy_frac` ≈ 0.6,
+`net_to_gross` ≈ 0.18 no cluster da OpenAI). `buy_frac` e `net_to_gross` seguem
+como features do modelo, mas saíram da assinatura do `insider_likeness`; quem
+separa insider de wash trader é o **sequenciamento** (14–15).
 
 \* mínimo ≈ 2 porque a coleta usou filtro de trades ≥ \$100 (`filtro_cash_min` no `events.csv`).
 
-\*\* censurado no teto da API (offset 3000) para contas com >~3.500 trades: `account_age_days` vira
-**limite inferior** e `prior_trades_log` satura. Ver flag `history_capped` (metadado, não-feature).
+\*\* censurado no teto da API (offset 3000) para contas com >~3.500 trades: `account_age_days` e
+`n_markets_log` viram **limites inferiores** e `prior_trades_log` satura. Ver flag `history_capped`
+(metadado, não-feature).
 
 ## Colunas de metadados (não entram no modelo)
 

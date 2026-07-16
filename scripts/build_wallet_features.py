@@ -3,7 +3,7 @@ Constroi a matriz de features por carteira para o autoencoder, combinando:
   - trades do mercado (data/raw/<slug>/trades.csv)      -> features intra-mercado
   - historico por carteira (data/wallets/wallet_histories.csv) -> features cross-market
 
-Features (15) por carteira, por mercado:
+Features (17) por carteira, por mercado:
 
 Timing (janela observada do mercado normalizada em [0,1]):
    1. entry_rel        - momento do primeiro trade (1 = entrou no fim, tipico de insider)
@@ -25,10 +25,28 @@ Atividade intra-mercado:
   11. n_trades_log     - log10(1 + numero de trades)
   12. mean_trade_usdc_log - log10(1 + trade medio em USDC)
 
+Sequenciamento (separam insider de wash trader — ambos zeram posicao, mas o
+insider faz UM ciclo compra->evento->venda e o wash intercala pares em minutos):
+  18. hold_time_log    - log10(1 + horas) entre o centro (ponderado por USDC)
+                         das compras e o das vendas; sem vendas: ate o fim do
+                         tape (segurou ate a resolucao). Wash ~ 0.
+  19. phase_sep        - fracao do volume vendido DEPOIS da ultima compra
+                         (1 = vendas so apos encerrar acumulacao; wash ~ 0;
+                         sem vendas: 1 por vacuidade)
+
+Resultado:
+  13. pnl_proxy_log    - PnL mark-to-market no ultimo preco observado do tape,
+                         em log assinado: sign(pnl) * log10(1 + |pnl|).
+                         PnL = soma por outcome de (shares liquidos x ultimo preco)
+                         + fluxo USDC liquido (vendas - compras). Como os mercados
+                         estao resolvidos, o ultimo preco ~ payout da resolucao.
+
 Cross-market (do historico da carteira; NaN se historico ausente):
-  13. account_age_days - dias entre o primeiro trade da conta e a entrada neste mercado
-  14. prior_trades_log - log10(1 + trades antes de entrar neste mercado)
-  15. lifetime_share   - volume neste mercado / volume total da conta
+  14. account_age_days - dias entre o primeiro trade da conta e a entrada neste mercado
+  15. prior_trades_log - log10(1 + trades antes de entrar neste mercado)
+  16. lifetime_share   - volume neste mercado / volume total da conta
+  17. n_markets_log    - log10(1 + mercados distintos ja negociados pela conta)
+                         (limite inferior para contas censuradas no teto da API)
 
 Colunas extras (metadados, nao-features): wallet, slug, n_trades, total_usdc,
 history_capped (1 = historico censurado no teto da API, conta NAO-burner).
@@ -49,8 +67,9 @@ FEATURES = [
     "entry_rel", "exit_rel", "active_span", "burst_24h",
     "vwap_buy_price", "total_usdc_log", "max_trade_share",
     "buy_frac", "net_to_gross", "outcome_conc",
-    "n_trades_log", "mean_trade_usdc_log",
-    "account_age_days", "prior_trades_log", "lifetime_share",
+    "n_trades_log", "mean_trade_usdc_log", "pnl_proxy_log",
+    "hold_time_log", "phase_sep",
+    "account_age_days", "prior_trades_log", "lifetime_share", "n_markets_log",
 ]
 
 
@@ -84,6 +103,9 @@ def market_features(trades: pd.DataFrame) -> pd.DataFrame:
     t0, t1 = df["ts"].min(), df["ts"].max()
     dur = max(t1 - t0, 1.0)
 
+    # Ultimo preco negociado por outcome (mercados resolvidos: ~ payout final).
+    last_price = df.sort_values("ts").groupby("outcome")["price"].last()
+
     rows = []
     for wallet, g in df.groupby("proxyWallet"):
         ts = g["ts"].to_numpy(float)
@@ -103,6 +125,26 @@ def market_features(trades: pd.DataFrame) -> pd.DataFrame:
 
         out_usdc = g.groupby("outcome")["usdc"].sum()
 
+        # PnL mark-to-market: posicao liquida avaliada no ultimo preco do tape
+        # + fluxo USDC liquido (vendas recebem, compras pagam).
+        mtm = float((signed * g["outcome"].map(last_price).to_numpy(float)).sum())
+        flow = float(np.where(g["is_buy"], -usdc, usdc).sum())
+        pnl = mtm + flow
+
+        # Sequenciamento compra->venda (ver docstring: insider vs wash trader).
+        sells = g[~g["is_buy"]]
+        buy_t = float(np.average(ref["ts"], weights=np.maximum(ref["usdc"], 1e-12)))
+        if len(sells):
+            sell_t = float(np.average(sells["ts"], weights=np.maximum(sells["usdc"], 1e-12)))
+            hold_s = max(sell_t - buy_t, 0.0)
+            last_buy = buys["ts"].max() if len(buys) else ts.min()
+            sell_usdc = sells["usdc"].sum()
+            phase_sep = float(sells.loc[sells["ts"] > last_buy, "usdc"].sum() / sell_usdc) \
+                if sell_usdc > 0 else 1.0
+        else:
+            hold_s = float(t1 - buy_t)   # nunca vendeu: segurou ate o fim do tape
+            phase_sep = 1.0
+
         rows.append({
             "wallet": wallet,
             "entry_rel": (ts.min() - t0) / dur,
@@ -117,6 +159,9 @@ def market_features(trades: pd.DataFrame) -> pd.DataFrame:
             "outcome_conc": float(out_usdc.max() / total_usdc) if total_usdc > 0 else 0.0,
             "n_trades_log": np.log10(1 + len(g)),
             "mean_trade_usdc_log": np.log10(1 + total_usdc / len(g)),
+            "pnl_proxy_log": float(np.sign(pnl) * np.log10(1 + abs(pnl))),
+            "hold_time_log": float(np.log10(1 + hold_s / 3600)),
+            "phase_sep": phase_sep,
             "n_trades": len(g),
             "total_usdc": round(float(total_usdc), 2),
             "first_ts_market": int(ts.min()),
@@ -127,11 +172,12 @@ def market_features(trades: pd.DataFrame) -> pd.DataFrame:
 def cross_market_features(feat: pd.DataFrame, hist: pd.DataFrame, condition_id: str) -> pd.DataFrame:
     """Junta as features cross-market do historico da carteira."""
     hist = hist.set_index("wallet")
-    ages, priors, shares, capped = [], [], [], []
+    ages, priors, shares, n_mkts, capped = [], [], [], [], []
     for _, row in feat.iterrows():
         w = row["wallet"]
         if w not in hist.index:
-            ages.append(np.nan); priors.append(np.nan); shares.append(np.nan); capped.append(np.nan)
+            ages.append(np.nan); priors.append(np.nan); shares.append(np.nan)
+            n_mkts.append(np.nan); capped.append(np.nan)
             continue
         h = hist.loc[w]
         pm = json.loads(h["per_market_json"]).get(condition_id, {})
@@ -147,11 +193,14 @@ def cross_market_features(feat: pd.DataFrame, hist: pd.DataFrame, condition_id: 
         lifetime = h["lifetime_usdc"]
         usdc_mkt = pm.get("usdc", row["total_usdc"])
         shares.append(min(usdc_mkt / lifetime, 1.0) if lifetime and lifetime > 0 else np.nan)
+        # Limite inferior para contas censuradas no teto da API (como account_age_days).
+        n_mkts.append(np.log10(1 + h["n_markets"]))
         capped.append(int(h["capped"]))
     feat = feat.copy()
     feat["account_age_days"] = ages
     feat["prior_trades_log"] = priors
     feat["lifetime_share"] = shares
+    feat["n_markets_log"] = n_mkts
     feat["history_capped"] = capped
     return feat
 

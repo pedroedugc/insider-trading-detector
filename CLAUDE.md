@@ -33,7 +33,7 @@ Fetch per-wallet cross-market histories (parallel, resumable — rerun to resume
 python -u scripts/polymarket_fetch_wallet_history.py --workers 5
 ```
 
-Build the wallet feature matrices (15 features per wallet, all markets):
+Build the wallet feature matrices (17 features per wallet, all markets):
 ```bash
 python scripts/build_wallet_features.py            # all markets
 python scripts/build_wallet_features.py --slug <slug>
@@ -42,6 +42,12 @@ python scripts/build_wallet_features.py --slug <slug>
 Execute the exploratory analysis notebook:
 ```bash
 jupyter nbconvert --to notebook --execute --inplace analise_exploratoria_features.ipynb
+```
+
+Train the anomaly detectors (autoencoder grid + baselines) and score all wallets:
+```bash
+python scripts/train_autoencoder.py                # defaults: 5 seeds, top 1%, clip 5 IQRs
+python scripts/train_autoencoder.py --seeds 10
 ```
 
 ## Data Flow
@@ -59,7 +65,9 @@ events.csv  ->  polymarket_fetch_trades.py  ->  data/raw/<slug>/trades.{csv,json
                                                           |
                                     analise_exploratoria_features.ipynb (EDA)
                                                           |
-                                                 autoencoder (TBD)
+                                              train_autoencoder.py
+                                                          |
+                             data/model/anomaly_scores.csv (ranking per wallet)
 ```
 
 `events.csv` is the catalog of investigated markets with metadata (slug, category, suspicion reason, source URL, collection status, trade count, wallet count).
@@ -74,9 +82,11 @@ The feature-vector path above is the main pipeline. `build_position_matrix.py` (
 
 **`scripts/polymarket_fetch_wallet_history.py`** — Cross-market enrichment. Fetches each wallet's full trade history via `data-api.polymarket.com/trades?user=`. Parallel (ThreadPoolExecutor), incremental/resumable (appends to `data/wallets/wallet_histories.csv`, skips wallets already present). Wallets exceeding the offset cap get `capped=1` — their history is censored (these are heavy traders/market makers, the opposite of burner accounts, so the censoring is itself informative).
 
-**`scripts/build_wallet_features.py`** — Builds 15 features per wallet per market: 12 within-market (timing, entry economics, conviction, activity) + 3 cross-market (`account_age_days`, `prior_trades_log`, `lifetime_share`). See the module docstring for the full list. Key gotcha: for capped wallets, `account_age_days` is a lower bound (clipped at 0).
+**`scripts/build_wallet_features.py`** — Builds 17 features per wallet per market: 13 within-market (timing, entry economics, conviction, activity, plus `pnl_proxy_log` mark-to-market result at the tape's last price) + 4 cross-market (`account_age_days`, `prior_trades_log`, `lifetime_share`, `n_markets_log`). See the module docstring for the full list. Key gotcha: for capped wallets, `account_age_days` and `n_markets_log` are lower bounds.
 
 **`analise_exploratoria_features.ipynb`** — EDA over the feature matrices. Key findings feeding the autoencoder design: drop `max_trade_share`, `active_span`, `exit_rel`, `outcome_conc` (redundant/near-constant); use robust scaling; a rank-based heuristic score already recovers the documented OpenAI insider cluster.
+
+**`scripts/train_autoencoder.py`** — Modelling. Trains an autoencoder grid (sklearn `MLPRegressor` X→X; encoders (8,) and (9,6), bottleneck 2–5, multi-seed rank ensembles) plus PCA and IsolationForest baselines on 12 input features (the 17 minus the EDA drops minus `pnl_proxy_log`, deliberately excluded from the input and used only for post-hoc validation). Model selection: recall of the documented OpenAI insider cluster (12 wallets defined by a behavioral rule in `known_insider_mask`, independent of any model) in the top 1% of the ranking, plus cross-seed stability. **Empirical result: IsolationForest beats the best AE (recall 0.75 vs 0.42, stability 0.70 vs ~0.3)**, so the primary `anomaly_score` is the validation winner; AE and combo scores stay in the output for comparison. Preprocessing gotcha: robust scaling must be clipped (±5 IQRs) or tiny-IQR features (`net_to_gross`, `n_trades_log`) dominate the MSE and the ranking degenerates into a univariate outlier detector.
 
 **`scripts/build_position_matrix.py`** — Feature engineering (alternative representation). Implements eq. 2 from the paper:
 1. Assigns signed volume (`+size` for BUY, `-size` for SELL)

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Preparação — Perguntas prováveis</title>
+<style>
+  :root {
+    --dark: #122018; --cream: #F2EFE3; --gold: #D9A521; --gold-deep: #C99A1E;
+    --terra: #C0532F; --ink: #1c1c1a; --grey: #55554e;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  body {
+    font-family: "Segoe UI", Arial, sans-serif; color: var(--ink);
+    font-size: 10pt; line-height: 1.5;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .head {
+    background: var(--dark); color: var(--cream); border-radius: 8px;
+    padding: 16px 20px; margin-bottom: 14px; border-left: 6px solid var(--gold);
+  }
+  .head .eb { font-size: 8.5pt; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
+  .head h1 { font-family: Georgia, serif; font-size: 17pt; margin-top: 2px; }
+  .head p { font-size: 9pt; color: #b9c4ba; margin-top: 4px; }
+  h2 {
+    font-size: 11.5pt; color: var(--ink); margin: 16px 0 8px 0;
+    padding-bottom: 3px; border-bottom: 2px solid var(--gold);
+    page-break-after: avoid;
+  }
+  .qa { page-break-inside: avoid; margin-bottom: 10px; background: #faf9f2; border-radius: 7px; padding: 10px 14px; border-left: 4px solid var(--gold-deep); }
+  .qa.hard { border-left-color: var(--terra); }
+  .qa .q { font-weight: 700; font-size: 10pt; margin-bottom: 4px; }
+  .qa.hard .q::before { content: "PERGUNTA DIFÍCIL · "; color: var(--terra); font-size: 8pt; letter-spacing: 0.08em; }
+  .qa .a { color: #35352f; }
+  .qa .a b { color: var(--ink); }
+  .m { font-family: Consolas, monospace; font-size: 9pt; background: #eceade; padding: 0 4px; border-radius: 3px; }
+  .tip {
+    background: #f6ecca; border-radius: 7px; padding: 10px 14px; margin: 14px 0;
+    font-size: 9.5pt; border-left: 4px solid var(--gold);
+  }
+  .tip b { color: #8a6a08; }
+</style>
+</head>
+<body>
+
+<div class="head">
+  <div class="eb">Preparação para a apresentação · Q&amp;A antecipado</div>
+  <h1>Detecção de Insider Trading no Polymarket Utilizando AutoEncoders</h1>
+  <p>Perguntas prováveis do professor e dos colegas, com respostas sugeridas. Números conferidos com docs/evolucao.md.</p>
+</div>
+
+<h2>1. Sobre o autoencoder (as perguntas mais prováveis do professor)</h2>
+
+<div class="qa">
+  <div class="q">Por que o autoencoder falhou? Não seria falta de capacidade ou de tuning?</div>
+  <div class="a">Não — é uma limitação do <b>erro de reconstrução como score</b>, não da rede. Insiders são
+  anomalias de <b>conjunção</b>: cada feature isolada é comum (conta nova = 30% do pool; entrada tardia =
+  milhares de carteiras), rara é a combinação. O MSE de reconstrução pontua alto quem tem coordenadas
+  <b>individualmente extremas</b> (baleias, market makers) e reconstrói bem quem está na faixa normal de cada
+  eixo. Evidência: o top do ranking do AE sempre foi dominado por outliers univariados, e o percentil mediano
+  dos insiders no score do AE ficou em 0.6–0.8 em todas as variantes. Tunamos ativação, solver, regularização,
+  profundidade e bottleneck — o gap com o IsolationForest nunca fechou.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Vocês tentaram treinar o AE só nos dados normais (novelty detection)?</div>
+  <div class="a">Sim. Treinamos só nos 14 mercados-controle (31k carteiras, sem insiders por construção) e
+  pontuamos o pool inteiro — recall foi a <b>zero</b>. Também testamos escala robusta por mercado e as features
+  de sequenciamento no input: nenhuma das 5 variantes do experimento de resgate salvou a rede.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Por que não um denoising/variational autoencoder, como no paper do Bundesbank?</div>
+  <div class="a">É o próximo passo natural e citamos o trabalho por isso. Mas nosso diagnóstico sugere que a
+  falha está no <b>score</b> (erro de reconstrução), que DAE e VAE também usam — ruído no treino ou latente
+  probabilístico não mudam a cegueira para conjunções. Alternativas mais promissoras: score de <b>densidade
+  no espaço latente</b> (em vez do erro), ou AE como extrator de representação para um detector de conjunção
+  em cima.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Como escolheram a arquitetura e o bottleneck?</div>
+  <div class="a">Grade pequena e exaustiva: 2 profundidades de encoder — (8,) e (9,6) — × bottleneck 2–5,
+  ancorada na variância explicada do PCA (~90% em 5–6 componentes → gargalo abaixo disso). Seleção por recall
+  do cluster documentado + estabilidade entre seeds (Jaccard do top-N). Melhor configuração:
+  <span class="m">12→9→6→4→6→9→12</span>, ReLU, Adam, early stopping.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Por que sklearn (MLPRegressor) e não PyTorch?</div>
+  <div class="a">Escala: 53k amostras × 12 features — cada fit leva segundos e a grade inteira, minutos.
+  O gargalo do problema nunca foi capacidade ou velocidade de treino; era o critério de anomalia. PyTorch
+  entraria se fôssemos para VAE/atenção, que ficaram como trabalho futuro.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Como evitaram overfitting / garantiram estabilidade?</div>
+  <div class="a">Early stopping com validação interna, weight decay, ensembles multi-seed com média de
+  rank-percentis, e medimos a <b>estabilidade entre seeds</b> como critério de seleção (rankings de AE com
+  seed única reordenavam muito — Jaccard ~0.15–0.3 no top-N; o IsolationForest ficou em ~0.70).</div>
+</div>
+
+<h2>2. Sobre a metodologia e os dados</h2>
+
+<div class="qa">
+  <div class="q">Como vocês sabem que as 12 carteiras são mesmo insiders?</div>
+  <div class="a">É um caso público: ~13 carteiras recém-criadas apostaram ~$309k no lançamento do navegador da
+  OpenAI nas 40h anteriores ao anúncio, e o funcionário responsável foi demitido. Nossa regra comportamental
+  (idade 0, entrada ≥ 98% da janela, dedicação ≥ 80%, ≥ $5k) recupera 12 carteiras — inclusive uma que
+  <b>perdeu</b> dinheiro, o que mostra que o gabarito é comportamental, não "quem ganhou".</div>
+</div>
+
+<div class="qa hard">
+  <div class="q">Validar com um único cluster rotulado não é fraco demais?</div>
+  <div class="a">É a limitação central e a reconhecemos abertamente. Mitigações: (i) o gabarito é definido por
+  regra independente dos modelos; (ii) validação post-hoc com PnL — que fica fora do input — confirma que os
+  suspeitos não documentados também concentram lucro; (iii) o detector gera leads verificáveis em outros
+  mercados (ex.: cluster de contas dia-zero com entrada sincronizada no mercado do Khamenei). Sem rótulos
+  públicos, não existe alternativa melhor — é o mesmo regime do paper de referência.</div>
+</div>
+
+<div class="qa hard">
+  <div class="q">O insider_likeness não foi construído olhando para o próprio cluster de validação? Isso não é circular?</div>
+  <div class="a">Risco real, e o tratamos assim: a likeness é uma <b>média de rank-percentis sem thresholds
+  ajustados</b> — não há parâmetro fitado para maximizar recall. As features de sequenciamento vieram de
+  raciocínio de domínio (wash fecha pares em minutos; insider atravessa o evento) e foram validadas em três
+  populações distintas, não só no cluster. E o recall 1.00 vale para o top 5%, um corte largo — no top 1%
+  o número é 0.42, que reportamos com o mesmo destaque.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Por que o ranking é por mercado e não global?</div>
+  <div class="a">Testamos global primeiro: com mercados heterogêneos no pool, o topo é tomado pelos anômalos
+  mais "barulhentos" da plataforma inteira (rings de wash, baleias) e o recall de todos os detectores foi a
+  zero. Rank por mercado responde à pergunta investigativa real — "quem destoa NESTE evento" — e é como uma
+  investigação de verdade prioriza suspeitos.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Com 12 positivos em 53 mil carteiras, recall no top X% é a métrica certa?</div>
+  <div class="a">Sim para o caso de uso: o detector é uma ferramenta de <b>triagem</b> — dado um orçamento de
+  revisão (X% do mercado), quantos casos verdadeiros entram na lista? Precision não é computável sem rótulos
+  completos (um "falso positivo" pode ser um insider não documentado); AUC global diria pouco sobre o topo,
+  que é o que importa.</div>
+</div>
+
+<div class="qa">
+  <div class="q">O filtro de wash trading não poderia remover insiders?</div>
+  <div class="a">O filtro exige as três condições juntas: ≥ 30 trades, posição líquida ~zero, carrego &lt; 9h
+  E resultado nulo (|PnL| &lt; 1% do volume). Insiders fazem poucos trades (2–27 no cluster) com lucro grande —
+  verificamos: 0 dos 12 são atingidos, e o ring do Atlético (20 carteiras, ~$1M cada, PnL ≈ 0) é capturado
+  inteiro.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Por que o IsolationForest ganha? Vocês tunaram ele também?</div>
+  <div class="a">Praticamente default (300 árvores) — não precisou de tuning, o que reforça o ponto: o
+  mecanismo dele (isolar regiões de baixa densidade conjunta com cortes aleatórios) casa com a estrutura da
+  anomalia. Conjunções raras se isolam em poucos cortes; é exatamente o que um insider é no nosso espaço de
+  features.</div>
+</div>
+
+<h2>3. Sobre o domínio (perguntas prováveis dos colegas)</h2>
+
+<div class="qa">
+  <div class="q">Insider trading em mercado de predição é crime?</div>
+  <div class="a">Área regulatória cinzenta — prediction markets não têm o arcabouço da CVM/SEC para ações.
+  Mas plataformas proíbem por termos de uso, o caso da OpenAI terminou em demissão, e reguladores (CFTC nos
+  EUA) vêm aumentando o escrutínio. Nosso trabalho é de detecção/pesquisa, não de enforcement.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Um apostador sortudo com conta nova não seria acusado injustamente?</div>
+  <div class="a">Por isso a saída é uma <b>lista de triagem com score contínuo</b>, não um veredito. Conta nova
+  sozinha não pontua alto (30% do pool é conta nova) — o score exige a conjunção com timing, dedicação e
+  sequenciamento, e a validação post-hoc com PnL vem depois. Falso positivo aqui custa uma revisão manual,
+  não uma acusação.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Por que alguém faria wash trading (girar $1M para lucro zero)?</div>
+  <div class="a">Volume falso tem valor: elegibilidade para airdrops e programas de recompensa por volume,
+  aparência de liquidez, posições em leaderboards. O custo é só o spread — e descobrimos $70M disso (17% do
+  volume do pool) em 34 mercados.</div>
+</div>
+
+<div class="qa">
+  <div class="q">Isso funcionaria em tempo real, antes de o mercado resolver?</div>
+  <div class="a">Quase tudo, sim: as features comportamentais (timing, sequenciamento, histórico da conta) são
+  computáveis durante o mercado. O que só existe depois é a validação post-hoc com PnL. Detecção em streaming
+  é uma extensão natural — a limitação prática é reconstruir o histórico por carteira continuamente.</div>
+</div>
+
+<h2>4. Perguntas capciosas sobre o enquadramento</h2>
+
+<div class="qa hard">
+  <div class="q">Se o autoencoder falhou, por que o título do trabalho menciona autoencoders?</div>
+  <div class="a">Porque o trabalho É o estudo do autoencoder nesta tarefa — replicamos a metodologia da
+  literatura, demos à rede cinco condições experimentais adicionais e diagnosticamos <b>geometricamente</b>
+  por que ela falha (erro de reconstrução × anomalias de conjunção). Resultado negativo com diagnóstico e
+  baseline vencedor é contribuição científica — é mais informativo do que um AE "funcionando" sem comparação
+  com baselines.</div>
+</div>
+
+<div class="qa hard">
+  <div class="q">O recall 1.00 no top 5% não é bom demais para ser verdade?</div>
+  <div class="a">Contexto: top 5% de um mercado de 878 carteiras = lista de 44 para revisão, e o gabarito tem
+  12 casos — 1.00 significa que todos entraram na lista, com os ranks #1 e #2 sendo insiders documentados.
+  As ressalvas que nós mesmos apontamos: run final com 1 seed (decisão de custo), um único cluster rotulado,
+  e o corte de 1% ainda em 0.42. O número forte vem acompanhado das limitações.</div>
+</div>
+
+<div class="qa hard">
+  <div class="q">Os dados censurados "fabricando assinatura" não indicam erro de vocês na v1?</div>
+  <div class="a">Indica um viés que <b>herda-se silenciosamente da fonte de dados</b> — a API corta os trades
+  mais antigos, e isso amputava as vendas dos insiders. A contribuição foi justamente detectar isso comparando
+  as mesmas carteiras nas duas fontes (buy_frac 1.0 → 0.60; net_to_gross 1.0 → 0.18). Qualquer trabalho que
+  use só a Data API do Polymarket carrega esse viés sem saber.</div>
+</div>
+
+<div class="tip">
+  <b>Números para ter na ponta da língua:</b> 1,23B trades no dump · 34 mercados (20 insider-prone + 14
+  controles) · 53.340 pares carteira-mercado · 19 features · 12 insiders documentados · AE 0.17 vs IF 0.67 vs
+  suspect_score 1.00 no top 5% do mercado (v5) · ranks dos 12: 1, 2, 5, 6, 7, 10, 11, 18, 21, 29, 33, 35 de 878 ·
+  $70M de wash removidos · hold time: ~0h wash / ~9h insider / ~35h apostador comum.
+</div>
+
+</body>
+</html>

@@ -1,0 +1,51 @@
+# Mercados extraidos do dump SII-WANGZJ/Polymarket_data (scripts/extract_from_dump.py).
+# Slugs = catalogo do dump (markets.parquet). Cobertura verificada: ate 04/mai/2026.
+#
+# Originais dentro da cobertura (re-extraidos do dump, tape completo).
+# Nota: us-next-strikes-iran-on-843 (slug Gamma) = will-the-us-next-strike-iran-in-january-2026-et
+# no dump (mesmo condition_id). Excluido por corte do dump (substituido abaixo):
+# us-x-iran-permanent-peace-deal-by-june-15-2026 (fim 15/jun/2026 > corte).
+openai-browser-by-october-31
+israel-x-iran-ceasefire-before-july
+maduro-in-us-custody-by-january-31
+will-d4vd-rank-in-googles-top-5-most-searched-people-of-2025
+will-the-us-next-strike-iran-in-january-2026-et
+khamenei-out-as-supreme-leader-of-iran-by-march-31
+us-x-iran-ceasefire-by-april-7
+
+# Substituto/adicoes geopolitica insider-prone (vida toda no dump)
+israel-x-hezbollah-ceasefire-in-2024
+will-israel-invade-syria-in-2024
+israel-strikes-iran-by-february-28-2026
+
+# Geopolitica insider-prone (lote aprovado de 10)
+yoon-arrested-by-january-31
+south-korean-president-impeached-in-2024
+south-korea-martial-law-lifted-today
+assad-leaves-syria-before-2025
+nasrallah-remains-leader-of-hezbollah-through-october-31
+israel-x-hamas-ceasefire-by-october-31
+will-jair-bolsonaro-be-arrested-in-brazil-by-august-31
+will-israel-strike-an-iranian-nuclear-facility-before-july
+pakistan-military-strike-on-india-by-friday
+another-india-military-strike-on-pakistan-by-friday-475
+
+# Controles — cripto (sem circulo de insiders possivel)
+will-bitcoin-hit-100k-in-2024
+will-bitcoin-hit-100k-in-november
+ethereum-all-time-high-in-2024
+will-bitcoin-reach-150k-in-january-2026
+will-bitcoin-reach-200000-by-december-31-2025
+
+# Controles — esporte (decidido em campo; longshots capturam market makers/farming)
+will-the-colts-win-super-bowl-2025
+will-the-jaguars-win-super-bowl-2025
+will-atletico-madrid-win-the-uefa-champions-league
+will-girona-win-the-uefa-champions-league
+west-ham-united-wins-the-premier-league
+
+# Controles — macro (Fed; antecipado por dados publicos)
+no-change-in-fed-interest-rates-after-june-2025-meeting
+fed-decreases-interest-rates-by-50-bps-after-june-2025-meeting
+no-change-in-fed-interest-rates-after-july-2025-meeting
+no-change-in-fed-interest-rates-after-2024-september-meeting

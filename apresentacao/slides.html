@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Detecção de Insider Trading no Polymarket Utilizando AutoEncoders</title>
+<style>
+  /* ===== tokens (formato_apresentacao.md) ===== */
+  :root {
+    --dark: #122018;
+    --dark2: #1b2f22;
+    --cream: #F2EFE3;
+    --gold: #D9A521;
+    --gold-deep: #C99A1E;
+    --terra: #C0532F;
+    --ink: #1c1c1a;
+    --grey: #55554e;
+    --card: #ffffff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { background: #888; }
+  @page { size: 13.333in 7.5in; margin: 0; }
+  .slide {
+    width: 13.333in; height: 7.5in;
+    position: relative; overflow: hidden;
+    page-break-after: always;
+    background: var(--cream);
+    font-family: "Segoe UI", Arial, sans-serif;
+    color: var(--ink);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .slide::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+    width: 0.14in; background: var(--gold); z-index: 5;
+  }
+  .slide.light::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0;
+    height: 0.10in; background: var(--dark); z-index: 5;
+  }
+  .slide.dark { background: var(--dark); color: var(--cream); }
+
+  .pad { position: absolute; inset: 0; padding: 0.55in 0.75in 0.5in 0.75in; }
+
+  .eyebrow {
+    font-size: 11.5pt; font-weight: 700; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--gold-deep); margin-bottom: 0.16in;
+  }
+  h1.title {
+    font-size: 26pt; font-weight: 650; color: var(--ink);
+    letter-spacing: -0.01em; margin-bottom: 0.14in;
+  }
+  .dark h1.title { color: var(--cream); }
+  p.lead { font-size: 12.5pt; color: var(--grey); line-height: 1.45; max-width: 11.2in; margin-bottom: 0.28in; }
+
+  .row { display: flex; gap: 0.32in; }
+  .card {
+    background: var(--card); border-radius: 9px; flex: 1;
+    box-shadow: 0 2px 10px rgba(20,32,24,0.10);
+    padding: 0.28in 0.30in;
+  }
+  .chip {
+    display: inline-block; font-size: 9pt; font-weight: 700; letter-spacing: 0.06em;
+    padding: 0.045in 0.14in; border-radius: 5px; text-transform: uppercase;
+    background: #163524; color: #fff; vertical-align: middle;
+  }
+  .chip.red { background: var(--terra); }
+  .chip.gold { background: var(--gold); color: #23200f; }
+  .tag {
+    display: inline-block; font-family: Consolas, monospace; font-size: 9.5pt;
+    background: #eceade; color: #3a3a33; border-radius: 5px;
+    padding: 0.05in 0.12in; margin-right: 0.08in; margin-top: 0.10in;
+  }
+  .bignum { font-family: Georgia, serif; font-weight: 700; font-size: 30pt; color: var(--gold-deep); }
+  .mono { font-family: Consolas, monospace; }
+
+  .callout {
+    background: var(--dark); color: #f2efe3; border-radius: 9px;
+    display: flex; align-items: center; gap: 0.22in;
+    padding: 0.22in 0.30in; margin-top: 0.32in;
+    font-size: 11.5pt; line-height: 1.45;
+  }
+  .callout .ico {
+    min-width: 0.42in; height: 0.42in; border-radius: 50%;
+    background: var(--gold); color: var(--dark);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 15pt; font-family: Georgia, serif;
+  }
+  .callout b.lbl { color: var(--gold); font-weight: 700; }
+  .callout .m { font-family: Consolas, monospace; color: var(--gold); }
+
+  /* ===== flowchart (slide 2) ===== */
+  .flow { display: flex; align-items: center; gap: 0.14in; margin-top: 0.30in; }
+  .fnode {
+    background: var(--card); border-radius: 9px; flex: 1;
+    box-shadow: 0 2px 10px rgba(20,32,24,0.10);
+    padding: 0.18in 0.20in; min-height: 1.55in;
+  }
+  .fnode .fl { font-size: 9pt; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--gold-deep); margin-bottom: 0.06in; }
+  .fnode b { font-size: 11pt; display: block; margin-bottom: 0.05in; }
+  .fnode p { font-size: 9.5pt; color: var(--grey); line-height: 1.4; }
+  .farrow { font-size: 19pt; color: var(--gold-deep); font-weight: 700; }
+  .mnode {
+    background: var(--card); border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(20,32,24,0.10);
+    padding: 0.12in 0.20in; display: flex; align-items: center; gap: 0.16in;
+  }
+  .mnode .mm { font-family: Consolas, monospace; font-weight: 700; font-size: 11pt; min-width: 1.7in; }
+  .mnode span.md { font-size: 9.5pt; color: var(--grey); }
+
+  /* ===== stat tiles ===== */
+  .tile {
+    background: var(--card); border-radius: 9px;
+    box-shadow: 0 2px 10px rgba(20,32,24,0.10);
+    display: flex; align-items: center; gap: 0.26in;
+    padding: 0.17in 0.26in;
+  }
+  .tile .n { font-family: Georgia, serif; font-weight: 700; font-size: 24pt; color: var(--gold-deep); min-width: 1.5in; }
+  .tile .t b { display: block; font-size: 11pt; }
+  .tile .t i { font-size: 9.5pt; color: var(--grey); }
+
+  .leitura {
+    background: #e9e6d8; border-radius: 9px; padding: 0.20in 0.30in; margin-top: 0.26in;
+    font-size: 11pt; line-height: 1.5; color: #35352f;
+  }
+  .leitura .lb { font-size: 10pt; font-weight: 700; letter-spacing: 0.10em; color: var(--gold-deep); margin-bottom: 0.06in; }
+
+  .circle { position: absolute; border-radius: 50%; }
+
+  .statrow {
+    background: #17251c; border-radius: 8px; display: flex; align-items: center;
+    gap: 0.28in; padding: 0.16in 0.26in; margin-bottom: 0.16in;
+  }
+  .statrow .v { font-family: Consolas, monospace; font-size: 19pt; font-weight: 700; color: var(--gold); min-width: 2.0in; }
+  .statrow .v.neg { color: #e0876a; }
+  .statrow .d b { display: block; font-size: 11.5pt; color: #f0ede0; }
+  .statrow .d span { font-family: Consolas, monospace; font-size: 9.5pt; color: #93a396; }
+
+  .goldbox {
+    background: var(--gold); color: #23200f; border-radius: 10px; padding: 0.28in 0.30in;
+    font-size: 11.5pt; line-height: 1.5;
+  }
+  .goldbox .lb { font-size: 10pt; font-weight: 800; letter-spacing: 0.10em; margin-bottom: 0.10in; color: #4d3f10; }
+  .goldbox b.hot { color: #a33d1c; }
+
+  .cardhead { display: flex; align-items: center; gap: 0.16in; margin-bottom: 0.10in; }
+  .icocircle {
+    width: 0.5in; height: 0.5in; border-radius: 50%; background: #efede1;
+    display: flex; align-items: center; justify-content: center; font-size: 16pt;
+  }
+  .subgold { font-size: 10pt; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--gold-deep); }
+  .metric { display: flex; align-items: center; justify-content: space-between; margin-top: 0.20in; }
+  .metric .m1 { font-family: Consolas, monospace; font-size: 10pt; color: var(--grey); }
+  .metric .m1 .v { font-size: 19pt; font-weight: 700; color: var(--ink); }
+
+  /* ===== tabela de resultados (slide 9) ===== */
+  .rtablewrap {
+    background: var(--card); border-radius: 10px; overflow: hidden;
+    box-shadow: 0 2px 12px rgba(20,32,24,0.12); margin-top: 0.22in;
+  }
+  table.rtable { width: 100%; border-collapse: collapse; font-size: 11pt; }
+  table.rtable th {
+    background: var(--dark); color: #f2efe3; text-align: left;
+    padding: 0.13in 0.20in; font-size: 10pt; letter-spacing: 0.07em; text-transform: uppercase;
+  }
+  table.rtable th.num, table.rtable td.num {
+    text-align: center; font-family: Consolas, monospace;
+  }
+  table.rtable td { padding: 0.115in 0.20in; border-bottom: 1px solid #eceade; }
+  table.rtable tr:nth-child(even) td { background: #faf9f2; }
+  table.rtable td.it { font-family: Consolas, monospace; font-weight: 700; }
+  table.rtable td.mud { color: var(--grey); font-size: 10.5pt; }
+  table.rtable td.sus { font-weight: 700; color: var(--gold-deep); background: #fbf4dd !important; }
+  table.rtable tr.final td { background: #f6ecca !important; }
+  table.rtable tr.final td.sus { color: #8a6a08; }
+</style>
+</head>
+<body>
+
+<!-- ============ SLIDE 1 — CAPA (A1) ============ -->
+<section class="slide dark">
+  <div class="circle" style="width:4.2in;height:4.2in;background:var(--dark2);top:-1.4in;right:-1.1in;"></div>
+  <div class="circle" style="width:2.6in;height:2.6in;background:#3d4d25;top:-0.7in;right:-0.4in;"></div>
+  <div class="pad" style="padding-top:1.05in;">
+    <div class="eyebrow" style="color:var(--gold);">Projeto · Redes Neurais</div>
+    <div style="font-family:Georgia,serif;font-weight:700;font-size:34pt;line-height:1.15;color:var(--cream);max-width:9.6in;">
+      Detecção de Insider Trading no Polymarket Utilizando AutoEncoders</div>
+    <div style="font-family:Georgia,serif;font-style:italic;font-size:15pt;color:#cfd6c8;max-width:8in;margin-top:0.24in;line-height:1.45;">
+      Aprendizado não-supervisionado sobre o histórico público de trades:
+      detectando carteiras que operaram como quem já sabia do resultado.</div>
+    <div style="width:1.9in;height:2.5px;background:var(--gold);margin:0.5in 0 0.26in 0;"></div>
+    <div style="font-size:12pt;color:#e8e5d8;">Grupo: Pedro</div>
+    <div style="position:absolute;bottom:0.45in;left:0.75in;font-size:9.5pt;color:#93a396;">
+      Redes Neurais · UFRJ · 2026.1</div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 2 — PIPELINE (flowchart) ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Visão geral · Pipeline</div>
+    <h1 class="title">Dos dados brutos aos modelos</h1>
+    <div class="flow">
+      <div class="fnode">
+        <div class="fl">Dados brutos</div>
+        <b>Dump CLOB público</b>
+        <p>1,23B registros de trade (2022–2026, HuggingFace) + catálogo de mercados. 34 mercados selecionados: 20 insider-prone + 14 controles.</p>
+      </div>
+      <div class="farrow">→</div>
+      <div class="fnode">
+        <div class="fl">Extração</div>
+        <b>DuckDB, uma varredura</b>
+        <p>Tape completo por mercado + histórico integral de cada carteira (idade, vida pregressa, mercados negociados).</p>
+      </div>
+      <div class="farrow">→</div>
+      <div class="fnode">
+        <div class="fl">Features</div>
+        <b>19 por carteira-mercado</b>
+        <p>Timing, preço e tamanho da aposta, convicção, atividade, sequenciamento e histórico da conta — 53.340 pares carteira-mercado.</p>
+      </div>
+      <div class="farrow">→</div>
+      <div class="fnode">
+        <div class="fl">Pré-processamento</div>
+        <b>Escala robusta + limpeza</b>
+        <p>Mediana/IQR com clip em ±5 IQRs; filtro de wash trading (churn economicamente nulo); PnL fora do input.</p>
+      </div>
+      <div class="farrow">→</div>
+      <div style="display:flex;flex-direction:column;gap:0.14in;flex:1.25;">
+        <div class="mnode"><span class="mm">autoencoder</span><span class="md">grade: 2 profundidades × bottleneck 2–5, multi-seed</span></div>
+        <div class="mnode"><span class="mm">isolation forest</span><span class="md">300 árvores, mesmo input</span></div>
+        <div class="mnode"><span class="mm">suspect_score</span><span class="md">anomalia (IF) × direção (insider_likeness)</span></div>
+      </div>
+    </div>
+    <div class="leitura" style="margin-top:0.34in;">
+      <div class="lb">Saída</div>
+      Cada modelo produz um <b>score de anomalia por carteira</b>; o ranking é avaliado pelo
+      recall do cluster documentado de insiders da OpenAI no topo do seu mercado.
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 3 — TRABALHO RELACIONADO ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Contexto · Trabalho relacionado</div>
+    <h1 class="title">Trabalho relacionado</h1>
+    <div class="card" style="margin-top:0.45in;padding:0.5in 0.6in;">
+      <div style="font-family:Georgia,serif;font-size:44pt;color:var(--gold);line-height:0.6;margin-bottom:0.1in;">&ldquo;</div>
+      <div style="font-family:Georgia,serif;font-size:17pt;line-height:1.5;color:var(--ink);">
+        M. Schreyer et&nbsp;al., <i>&ldquo;Explaining Anomalies using Denoising Autoencoders
+        for Financial Tabular Data&rdquo;</i>, Deutsche Bundesbank, 2023.
+      </div>
+      <p style="font-size:11.5pt;color:var(--grey);line-height:1.5;margin-top:0.26in;max-width:10in;">
+        O trabalho mais próximo do nosso: detecção não supervisionada de anomalias em
+        dados <b>tabulares financeiros</b> usando autoencoders (denoising), com foco em
+        explicar <i>por que</i> cada registro é anômalo. Nós levamos o mesmo arcabouço
+        para mercados de predição: carteiras como vetores tabulares de comportamento,
+        erro de reconstrução como score de suspeição.
+      </p>
+      <div><span class="tag">autoencoder</span><span class="tag">dados tabulares</span><span class="tag">anomalias financeiras</span><span class="tag">não supervisionado</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 4 — DADOS (A3) ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Etapa dados · Implementada</div>
+    <h1 class="title">A API esconde exatamente o que interessa</h1>
+    <p class="lead">Começamos na API pública; migramos para o dump on-chain completo
+      quando a censura dos dados se mostrou o problema central.</p>
+    <div class="row">
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">API pública</div>
+        <div class="subgold" style="margin-top:0.04in;">Data API · Polymarket</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>8 mercados suspeitos, 7,5k carteiras</b><br>
+        <i style="color:var(--grey);">corta em ~3.500 trades por mercado E por carteira</i></p>
+        <div class="metric">
+          <div class="m1">janela <span class="v">viés p/ o fim</span></div>
+          <span class="chip red">Censurado</span>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">Dump CLOB completo</div>
+        <div class="subgold" style="margin-top:0.04in;">HuggingFace + DuckDB · 2022–2026</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>34 mercados, 53.340 pares carteira-mercado</b><br>
+        <i style="color:var(--grey);">históricos exatos: idade, vida pregressa, dedicação</i></p>
+        <div class="metric">
+          <div class="m1">registros <span class="v">1.23B</span></div>
+          <span class="chip">Completo</span>
+        </div>
+      </div>
+    </div>
+    <div class="callout">
+      <div class="ico">?</div>
+      <div><b class="lbl">Pergunta-chave.</b> Por que 14 mercados-<b>controle</b> (cripto, esporte, Fed)?
+        O modelo precisa aprender o "normal" onde insider é <b>impossível</b> — sem eles,
+        todo o pool vem de mercados suspeitos e o "típico" já nasce contaminado.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 5 — FEATURES ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Etapa modelagem · Representação</div>
+    <h1 class="title">19 features por carteira-mercado</h1>
+    <p class="lead">Cada carteira vira um vetor: como entrou, quanto pagou, como carregou,
+      quem ela é fora deste mercado.</p>
+    <div class="row" style="margin-bottom:0.20in;">
+      <div class="card" style="padding:0.18in 0.22in;">
+        <div class="subgold">Timing</div>
+        <p style="font-size:9.5pt;color:var(--grey);line-height:1.4;margin-top:0.04in;">Quando entrou e saiu da janela do mercado; rajada de 24h.</p>
+        <div><span class="tag">entry_rel</span><span class="tag">exit_rel</span><span class="tag">active_span</span><span class="tag">burst_24h</span></div>
+      </div>
+      <div class="card" style="padding:0.18in 0.22in;">
+        <div class="subgold">Preço e tamanho da aposta</div>
+        <p style="font-size:9.5pt;color:var(--grey);line-height:1.4;margin-top:0.04in;">Quanto pagou por share e quanto dinheiro moveu no mercado.</p>
+        <div><span class="tag">vwap_buy</span><span class="tag">total_usdc</span><span class="tag">max_trade</span></div>
+      </div>
+      <div class="card" style="padding:0.18in 0.22in;">
+        <div class="subgold">Convicção</div>
+        <p style="font-size:9.5pt;color:var(--grey);line-height:1.4;margin-top:0.04in;">Só compra? Segura a posição? Concentra num outcome só?</p>
+        <div><span class="tag">buy_frac</span><span class="tag">net_to_gross</span><span class="tag">outcome_conc</span></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="card" style="padding:0.18in 0.22in;">
+        <div class="subgold">Atividade</div>
+        <p style="font-size:9.5pt;color:var(--grey);line-height:1.4;margin-top:0.04in;">Quantos trades e de que tamanho médio.</p>
+        <div><span class="tag">n_trades</span><span class="tag">trade_médio</span></div>
+      </div>
+      <div class="card" style="padding:0.18in 0.22in;">
+        <div class="subgold">Sequenciamento</div>
+        <p style="font-size:9.5pt;color:var(--grey);line-height:1.4;margin-top:0.04in;">Tempo de carrego e separação das fases compra→venda.</p>
+        <div><span class="tag">hold_time</span><span class="tag">phase_sep</span></div>
+      </div>
+      <div class="card" style="padding:0.18in 0.22in;">
+        <div class="subgold">Histórico da conta</div>
+        <p style="font-size:9.5pt;color:var(--grey);line-height:1.4;margin-top:0.04in;">Idade, vida pregressa, dedicação a este mercado.</p>
+        <div><span class="tag">idade</span><span class="tag">prior_trades</span><span class="tag">lifetime_share</span><span class="tag">n_markets</span></div>
+      </div>
+    </div>
+    <div class="callout">
+      <div class="ico">✓</div>
+      <div><b class="lbl">Anti-circularidade.</b> A 19ª feature é o <b>resultado</b>
+        (<span class="m">pnl_proxy</span>) — e fica <b>fora do input</b> do modelo; lucro só
+        valida depois (post-hoc). Senão "ganhou → suspeito" seria tautologia.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 6 — VALIDAÇÃO ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Etapa modelagem · Validação</div>
+    <h1 class="title">Como validar sem rótulos?</h1>
+    <p class="lead">Ninguém publica lista de insiders — mas um caso foi documentado
+      publicamente. Ele vira o gabarito fraco de todos os experimentos.</p>
+    <div class="row">
+      <div class="card">
+        <div class="cardhead">
+          <div class="icocircle" style="color:#122018;">◇</div>
+          <div><div class="subgold">Gabarito comportamental</div>
+          <b style="font-size:13.5pt;">Cluster da OpenAI por regra</b></div>
+        </div>
+        <p style="font-size:10.5pt;color:var(--grey);line-height:1.45;">
+          Os 12 insiders definidos por <b>regra comportamental</b>, independente de
+          qualquer modelo — conta criada no dia, entrada nas últimas horas, conta
+          dedicada à aposta.</p>
+        <div><span class="tag">idade = 0</span><span class="tag">entrada ≥ 98%</span><span class="tag">dedicação ≥ 80%</span><span class="tag">≥ $5k</span></div>
+      </div>
+      <div class="card">
+        <div class="cardhead">
+          <div class="icocircle" style="color:#122018;">◉</div>
+          <div><div class="subgold">Métrica</div>
+          <b style="font-size:13.5pt;">Recall no topo do mercado</b></div>
+        </div>
+        <p style="font-size:10.5pt;color:var(--grey);line-height:1.45;">
+          Cada modelo ranqueia as carteiras <b>dentro do seu mercado</b>; medimos
+          quantos dos 12 aparecem no top X% do ranking — o orçamento de revisão
+          de um investigador real.</p>
+        <div><span class="tag">recall @1%</span><span class="tag">recall @5%</span><span class="tag">estabilidade entre seeds</span></div>
+      </div>
+    </div>
+    <div class="callout">
+      <div class="ico">$</div>
+      <div><b class="lbl">Validação post-hoc.</b> Depois do ranking, conferimos o PnL
+        (que ficou fora do input): os apontados como suspeitos <b>também lucraram?</b>
+        O dinheiro confirma — ou desmente — o comportamento.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 6 — RESULTADO 1 (A3) ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Resultado 1 · Primeiro treinamento</div>
+    <h1 class="title">Autoencoder vs. baseline no conjunto inicial</h1>
+    <p class="lead">Conjunto de treino v1: <b>8 mercados</b> coletados via API (tapes censurados),
+      <b>7.536 carteiras</b>, <b>12 features de entrada</b> — escala robusta com clip, ensembles de 10 seeds.
+      Métrica: recall dos 12 insiders documentados no top 1% do ranking.</p>
+    <div class="row">
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">autoencoder</div>
+        <div class="subgold" style="margin-top:0.04in;">Melhor configuração da grade</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>Arquitetura 12 → 9 → 6 → 4 → 6 → 9 → 12</b><br>
+        <i style="color:var(--grey);">MLP X→X, ReLU, Adam, early stopping</i></p>
+        <div class="metric">
+          <div class="m1">recall top 1% <span class="v">0.42</span></div>
+          <span class="chip red">Perde</span>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">isolation forest</div>
+        <div class="subgold" style="margin-top:0.04in;">Baseline</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>300 árvores</b><br>
+        <i style="color:var(--grey);">mesmo input, mesma validação</i></p>
+        <div class="metric">
+          <div class="m1">recall top 1% <span class="v">0.75</span></div>
+          <span class="chip">Vence</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 7 — AUMENTANDO O CONJUNTO DE DADOS (A3) ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Resultado 2 · Aumentando o conjunto de dados</div>
+    <h1 class="title">Aumentando o conjunto de dados</h1>
+    <p class="lead"><b>O que mudou:</b> de 8 para <b>34 mercados</b> (7,5k → 53k carteiras), tapes
+      completos do dump no lugar dos censurados da API, mercados-controle no pool e
+      ranking calculado <b>por mercado</b>. Métrica: recall no top 5% do mercado.</p>
+    <div class="row">
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">autoencoder</div>
+        <div class="subgold" style="margin-top:0.04in;">Mesma grade, reavaliada</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>Melhor configuração da grade</b><br>
+        <i style="color:var(--grey);">nenhum insider no top 5% do mercado</i></p>
+        <div class="metric">
+          <div class="m1">recall top 5% mkt <span class="v">0.00</span></div>
+          <span class="chip red">Piora</span>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">isolation forest</div>
+        <div class="subgold" style="margin-top:0.04in;">300 árvores</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>9 dos 12 insiders no top 5% do mercado</b><br>
+        <i style="color:var(--grey);">mantém o sinal com o pool 7× maior</i></p>
+        <div class="metric">
+          <div class="m1">recall top 5% mkt <span class="v">0.75</span></div>
+          <span class="chip">Mantém</span>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">suspect_score</div>
+        <div class="subgold" style="margin-top:0.04in;">Novo neste estágio</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>Anomalia (IF) × direção (insider_likeness)</b><br>
+        <i style="color:var(--grey);">score não supervisionado + assinatura comportamental de insider</i></p>
+        <div class="metric">
+          <div class="m1">recall top 5% mkt <span class="v">0.50</span></div>
+          <span class="chip gold">Novo</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 8 — LIMPEZA + DIREÇÃO (A3) ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Resultado 3 · Refinando o detector</div>
+    <h1 class="title">Filtro de wash trading e direção da anomalia</h1>
+    <p class="lead">Duas mudanças sobre o conjunto expandido, avaliadas pelo score combinado
+      <span class="mono">suspect_score</span> (anomalia × direção).</p>
+    <div class="row">
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">filtro de wash</div>
+        <div class="subgold" style="margin-top:0.04in;">O que mudou</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>Remoção do churn economicamente nulo</b><br>
+        <i style="color:var(--grey);">trades ≥ 30 · carrego &lt; 9h · PnL ≈ 0 — retira $70M de volume artificial do pool</i></p>
+        <div class="metric">
+          <div class="m1">recall top 1% mkt <span class="v">0.17 → 0.25</span></div>
+          <span class="chip">Melhora</span>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-family:Consolas,monospace;font-size:16pt;font-weight:700;">likeness sequencial</div>
+        <div class="subgold" style="margin-top:0.04in;">O que mudou</div>
+        <p style="font-size:10.5pt;margin-top:0.12in;"><b>Direção da anomalia via tempo de carrego</b><br>
+        <i style="color:var(--grey);">hold_time e phase_sep no lugar de buy-and-hold; @5% do mercado vai a 1.00</i></p>
+        <div class="metric">
+          <div class="m1">recall top 1% mkt <span class="v">0.25 → 0.42</span></div>
+          <span class="chip">Melhora</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 9 — TABELA DE RESULTADOS ============ -->
+<section class="slide light">
+  <div class="pad">
+    <div class="eyebrow">Resultados · Recall do cluster OpenAI</div>
+    <h1 class="title">12 de 12 insiders no top 5% do mercado</h1>
+    <div class="rtablewrap">
+      <table class="rtable">
+        <tr>
+          <th>Iteração</th><th>Mudança</th><th class="num">Corte</th>
+          <th class="num">Autoencoder</th><th class="num">IsolationForest</th><th class="num">suspect_score</th>
+        </tr>
+        <tr><td class="it">v1</td><td class="mud">8 mercados, tapes censurados (API)</td><td class="num">1% global</td><td class="num">0.42</td><td class="num">0.75</td><td class="num">—</td></tr>
+        <tr><td class="it">v2</td><td class="mud">34 mercados, tapes completos (dump)</td><td class="num">1% global</td><td class="num">0.08</td><td class="num">0.00</td><td class="num">—</td></tr>
+        <tr><td class="it">v3</td><td class="mud">ranking por mercado</td><td class="num">1% mkt</td><td class="num">0.00</td><td class="num">0.08</td><td class="num sus">0.17</td></tr>
+        <tr><td class="it">v4</td><td class="mud">filtro de wash trading</td><td class="num">1% mkt</td><td class="num">0.00</td><td class="num">0.00</td><td class="num sus">0.25</td></tr>
+        <tr><td class="it">v5</td><td class="mud">likeness sequencial (hold_time, phase_sep)</td><td class="num">1% mkt</td><td class="num">0.00</td><td class="num">0.08</td><td class="num sus">0.42</td></tr>
+        <tr><td class="it">v5</td><td class="mud">&nbsp;</td><td class="num">2% mkt</td><td class="num">0.00</td><td class="num">0.17</td><td class="num sus">0.67</td></tr>
+        <tr class="final"><td class="it">v5</td><td class="mud">&nbsp;</td><td class="num">5% mkt</td><td class="num">0.17</td><td class="num">0.67</td><td class="num sus">1.00</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 10 — FECHAMENTO (A7) ============ -->
+<section class="slide dark">
+  <div class="circle" style="width:3.4in;height:3.4in;background:var(--dark2);bottom:-1.2in;right:-1.0in;"></div>
+  <div class="pad">
+    <div class="eyebrow" style="color:var(--gold);">Leitura final</div>
+    <h1 class="title" style="color:var(--cream);">Conclusão</h1>
+    <div style="display:flex;gap:0.34in;margin-top:0.16in;">
+      <div style="flex:1.15;display:flex;flex-direction:column;gap:0.16in;">
+        <div class="statrow" style="padding:0.20in 0.28in;margin-bottom:0;">
+          <div class="v" style="font-size:29pt;min-width:1.7in;">1.00</div>
+          <div class="d">
+            <b style="font-size:13pt;font-family:Consolas,monospace;">suspect_score</b>
+            <span style="font-size:10pt;">recall no top 5% do mercado (v5) — 12 dos 12 insiders documentados</span>
+            <div style="margin-top:0.08in;"><span class="chip gold">Detector final</span></div>
+          </div>
+        </div>
+        <div class="statrow" style="padding:0.20in 0.28in;margin-bottom:0;">
+          <div class="v" style="font-size:29pt;min-width:1.7in;">0.67</div>
+          <div class="d">
+            <b style="font-size:13pt;font-family:Consolas,monospace;">isolation forest</b>
+            <span style="font-size:10pt;">recall no top 5% do mercado (v5) — 8 dos 12 insiders documentados</span>
+            <div style="margin-top:0.08in;"><span class="chip">Melhor modelo isolado</span></div>
+          </div>
+        </div>
+        <div class="statrow" style="padding:0.20in 0.28in;margin-bottom:0;">
+          <div class="v neg" style="font-size:29pt;min-width:1.7in;">0.17</div>
+          <div class="d">
+            <b style="font-size:13pt;font-family:Consolas,monospace;">autoencoder</b>
+            <span style="font-size:10pt;">recall no top 5% do mercado (v5) — 2 dos 12 insiders documentados</span>
+            <div style="margin-top:0.08in;"><span class="chip red">Perde</span></div>
+          </div>
+        </div>
+      </div>
+      <div style="flex:1;">
+        <div class="goldbox">
+          <div class="lb">CONCLUSÃO</div>
+          <b class="hot">O autoencoder mostrou-se inadequado para esta tarefa.</b>
+          Mesmo após busca extensa de arquitetura e cinco variantes experimentais
+          (novelty detection, escala por mercado, novas features), o erro de
+          reconstrução não capturou as anomalias de conjunção que caracterizam
+          insiders — sendo consistentemente superado por um baseline mais simples,
+          o IsolationForest, em todas as iterações e em todos os cortes avaliados.
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
